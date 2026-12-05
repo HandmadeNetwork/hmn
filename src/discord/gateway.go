@@ -225,6 +225,7 @@ func (bot *botInstance) Run(ctx context.Context) (err error) {
 		case OpcodeHeartbeatACK:
 			bot.didAckHeartbeat = true
 		case OpcodeReconnect:
+			RecordBotEvent("Discord requested reconnect", "")
 			logging.ExtractLogger(ctx).Info().Msg("Discord asked us to reconnect to the gateway")
 			return nil
 		case OpcodeInvalidSession:
@@ -635,6 +636,7 @@ func (bot *botInstance) processEventMsg(ctx context.Context, msg *GatewayMessage
 		}
 	case "GUILD_CREATE":
 		guild := *GuildFromMap(msg.Data, "")
+		RecordBotEvent("GUILD_CREATE", guild.ID)
 		if guild.ID != config.Config.Discord.GuildID {
 			break
 		}
