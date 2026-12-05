@@ -255,3 +255,26 @@ func TryReceive[T any](c <-chan T) (T, bool) {
 		return zero, false
 	}
 }
+
+// Sends a value to a channel but will cancel and return false if the context
+// is canceled.
+func SendCtx[T any](ctx context.Context, c chan<- T, v T) bool {
+	select {
+	case c <- v:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Receives a value from a channel but will cancel and return false if the
+// context is canceled.
+func ReceiveCtx[T any](ctx context.Context, c <-chan T) (T, bool) {
+	select {
+	case res := <-c:
+		return res, true
+	case <-ctx.Done():
+		var zero T
+		return zero, false
+	}
+}

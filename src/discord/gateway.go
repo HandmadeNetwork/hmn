@@ -216,7 +216,12 @@ func (bot *botInstance) Run(ctx context.Context) (err error) {
 				return oops.New(err, "failed to process gateway event")
 			}
 		case OpcodeHeartbeat:
-			bot.forceHeartbeat <- struct{}{}
+			RecordBotEvent("Discord requested heartbeat", "")
+			logging.ExtractLogger(ctx).Info().Msg("Discord requested heartbeat")
+			if !utils.SendCtx(ctx, bot.forceHeartbeat, struct{}{}) {
+				RecordBotEvent("Failed to send forced heartbeat!", "")
+				logging.ExtractLogger(ctx).Warn().Msg("Failed to send forced heartbeat!")
+			}
 		case OpcodeHeartbeatACK:
 			bot.didAckHeartbeat = true
 		case OpcodeReconnect:
@@ -436,54 +441,68 @@ func (bot *botInstance) doSender(ctx context.Context) {
 			case <-outgoingMessagesReady:
 			}
 
-			func() {
-				tx, err := bot.dbConn.Begin(ctx)
-				if err != nil {
-					log.Error().Err(err).Msg("failed to start transaction")
-					return
-				}
-				defer tx.Rollback(ctx)
+			numSent := 0
+			for {
+				sendMore := func() bool {
+					didSend := false
 
-				msgs, err := db.Query[models.DiscordOutgoingMessage](ctx, tx, `
-					SELECT $columns
-					FROM discord_outgoing_message
-					ORDER BY id ASC
-				`)
-				if err != nil {
-					log.Error().Err(err).Msg("failed to fetch outgoing Discord messages")
-					return
-				}
-
-				for _, msg := range msgs {
-					if time.Now().After(msg.ExpiresAt) {
-						continue
+					tx, err := bot.dbConn.Begin(ctx)
+					if err != nil {
+						log.Error().Err(err).Msg("failed to start transaction")
+						return false
 					}
-					messages <- msg
-				}
+					defer tx.Rollback(ctx)
 
-				/*
-					NOTE(ben): Doing this in a transaction means that we will only delete the
-					messages that we originally fetched. At least, as long as the database's
-					isolation level is Read Committed, which is the default.
+					msg, err := db.QueryOne[models.DiscordOutgoingMessage](ctx, tx, `
+						SELECT $columns
+						FROM discord_outgoing_message
+						ORDER BY id ASC
+						LIMIT 1
+					`)
+					if errors.Is(err, db.NotFound) {
+						// Out of messages
+						return false
+					} else if err != nil {
+						log.Error().Err(err).Msg("failed to fetch outgoing Discord messages")
+						return false
+					}
 
-					https://www.postgresql.org/docs/current/transaction-iso.html
-				*/
-				_, err = tx.Exec(ctx, `DELETE FROM discord_outgoing_message`)
-				if err != nil {
-					log.Error().Err(err).Msg("failed to delete outgoing messages")
-					return
-				}
+					if time.Now().Before(msg.ExpiresAt) {
+						if !utils.SendCtx(ctx, messages, msg) {
+							log.Warn().Msg("failed to send outgoing message; stopping send loop")
+							return false
+						}
+						didSend = true
+					}
 
-				err = tx.Commit(ctx)
-				if err != nil {
-					log.Error().Err(err).Msg("failed to read and delete outgoing messages")
-					return
-				}
+					_, err = tx.Exec(ctx, `
+						DELETE FROM discord_outgoing_message
+						WHERE id = $1
+					`, msg.ID)
+					if err != nil {
+						log.Error().Err(err).Msg("failed to delete outgoing message")
+						return false
+					}
 
-				if len(msgs) > 0 {
-					log.Debug().Int("num messages", len(msgs)).Msg("Sent and deleted outgoing messages")
+					err = tx.Commit(ctx)
+					if err != nil {
+						log.Error().Err(err).Msg("failed to read and delete outgoing message")
+						return false
+					}
+
+					if didSend {
+						numSent += 1
+					}
+					return true
+				}()
+				if sendMore {
+					continue
 				}
-			}()
+				break
+			}
+			if numSent > 0 {
+				log.Debug().Int("num messages", numSent).Msg("Sent and deleted outgoing messages")
+			}
 		}
 	}(ctx)
 
