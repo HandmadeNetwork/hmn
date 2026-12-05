@@ -230,10 +230,7 @@ func UserOrProjectLinksUpdated(twitchLoginsPreChange, twitchLoginsPostChange []s
 				}
 			}
 		}
-		select {
-		case linksChangedChannel <- struct{}{}:
-		default:
-		}
+		utils.TrySend(linksChangedChannel, struct{}{})
 	}
 }
 

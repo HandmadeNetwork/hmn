@@ -191,10 +191,7 @@ func (l *restRateLimiter) update(headers rateLimitHeaders) {
 		busy sleeping, this will have no effect, which is what we want.
 		(It's already sleeping for as long as it needs to.)
 	*/
-	select {
-	case l.refills <- refill:
-	default:
-	}
+	utils.TrySend(l.refills, refill)
 }
 
 func doWithRateLimiting(ctx context.Context, routeName string, getReq func(ctx context.Context) *http.Request) (*http.Response, error) {

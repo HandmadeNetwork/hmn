@@ -72,10 +72,8 @@ func RunDiscordBot(dbConn *pgxpool.Pool) *jobs.Job {
 		}
 
 		for {
-			select {
-			case <-job.Canceled():
+			if _, ok := utils.TryReceive(job.Canceled()); ok {
 				return
-			default:
 			}
 
 			err := func() (retErr error) {
@@ -104,10 +102,8 @@ func RunDiscordBot(dbConn *pgxpool.Pool) *jobs.Job {
 					return
 				}
 
-				select {
-				case <-job.Canceled():
+				if _, ok := utils.TryReceive(job.Canceled()); ok {
 					return
-				default:
 				}
 
 				// This delay satisfies the 1 to 5 second delay Discord
@@ -713,10 +709,7 @@ func SendMessages(
 	}
 
 	// Notify the sender that messages are ready to go
-	select {
-	case outgoingMessagesReady <- struct{}{}:
-	default:
-	}
+	utils.TrySend(outgoingMessagesReady, struct{}{})
 
 	return nil
 }

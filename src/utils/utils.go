@@ -220,3 +220,38 @@ func Btoi(b bool) int {
 	}
 	return 0
 }
+
+// Just a utility that wraps up the very common pattern for an optional send:
+//
+//	select {
+//	case c <- v:
+//	default:
+//	}
+//
+// Returns whether the send succeeded.
+func TrySend[T any](c chan<- T, v T) bool {
+	select {
+	case c <- v:
+		return true
+	default:
+		return false
+	}
+}
+
+// Just a utility that wraps up the very common pattern for an optional receive:
+//
+//	select {
+//	case <-c:
+//	default:
+//	}
+//
+// Returns the received value, if any.
+func TryReceive[T any](c <-chan T) (T, bool) {
+	select {
+	case res := <-c:
+		return res, true
+	default:
+		var zero T
+		return zero, false
+	}
+}
