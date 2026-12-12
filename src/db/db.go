@@ -14,6 +14,7 @@ import (
 	"git.handmade.network/hmn/hmn/src/logging"
 	"git.handmade.network/hmn/hmn/src/oops"
 	"git.handmade.network/hmn/hmn/src/perf"
+	"git.handmade.network/hmn/hmn/src/utils"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -485,10 +486,7 @@ func setValueFromDB(dest reflect.Value, value reflect.Value) {
 func (it *Iterator[T]) Close() {
 	it.rows.Close()
 	it.perfBlock.End()
-	select {
-	case it.closed <- struct{}{}:
-	default:
-	}
+	utils.TrySend(it.closed, struct{}{})
 }
 
 // Pulls all the remaining values into a slice, and closes the iterator.

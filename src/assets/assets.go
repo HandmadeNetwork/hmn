@@ -296,10 +296,8 @@ func BackgroundPreviewGeneration(conn *pgxpool.Pool) *jobs.Job {
 		log.Debug().Int("Num assets", len(assets)).Msg("Processing...")
 
 		for _, asset := range assets {
-			select {
-			case <-job.Canceled():
+			if _, ok := utils.TryReceive(job.Canceled()); ok {
 				return
-			default:
 			}
 
 			log := log.With().Str("AssetID", asset.ID.String()).Logger()

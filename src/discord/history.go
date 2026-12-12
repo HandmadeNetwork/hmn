@@ -102,11 +102,9 @@ func fetchMissingContentOnLinkAccount(ctx context.Context, dbConn *pgxpool.Pool)
 		log.Info().Msgf("There are %d Discord messages without content, fetching their content now...", len(messagesWithoutContent))
 	msgloop:
 		for _, msg := range messagesWithoutContent {
-			select {
-			case <-ctx.Done():
+			if _, ok := utils.TryReceive(ctx.Done()); ok {
 				log.Info().Msg("Scrape was canceled")
 				break msgloop
-			default:
 			}
 
 			discordMsg, err := GetChannelMessage(ctx, msg.Message.ChannelID, msg.Message.ID)
@@ -152,11 +150,9 @@ func ScrapeRecents(ctx context.Context, dbConn *pgxpool.Pool, channelID string, 
 		}
 
 		for _, msg := range msgs {
-			select {
-			case <-ctx.Done():
+			if _, ok := utils.TryReceive(ctx.Done()); ok {
 				log.Info().Msg("Scrape was canceled")
 				return false
-			default:
 			}
 
 			log.Info().Str("msg", msg.ShortString()).Msg("")
@@ -209,11 +205,9 @@ func ScrapeAll(ctx context.Context, dbConn *pgxpool.Pool, channelID string, earl
 		}
 
 		for _, msg := range msgs {
-			select {
-			case <-ctx.Done():
+			if _, ok := utils.TryReceive(ctx.Done()); ok {
 				log.Info().Msg("Scrape was canceled")
 				return false
-			default:
 			}
 
 			log.Info().Str("msg", msg.ShortString()).Msg("")
