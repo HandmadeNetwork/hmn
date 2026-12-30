@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"git.handmade.network/hmn/hmn/src/auth"
@@ -194,6 +196,17 @@ func RegisterNewUser(c *RequestContext) ResponseData {
 }
 
 func RegisterNewUserSubmit(c *RequestContext) ResponseData {
+	logEvent := c.Logger.Info().
+		Str("ip", c.Req.RemoteAddr).
+		Str("Referer", c.Req.Referer()).
+		Str("X-Forwarded-For", c.Req.Header.Get("X-Forwarded-For"))
+
+	blocked := doAuthRateLimit(c.GetIP(), time.Now())
+	if blocked {
+		logEvent.Msg("Registration request exceeded rate limit")
+		return c.Redirect(hmnurl.BuildRegistrationSuccess(), http.StatusSeeOther)
+	}
+
 	if c.CurrentUser != nil {
 		return c.RejectRequest("Can't register new user. You are already logged in")
 	}
@@ -205,12 +218,9 @@ func RegisterNewUserSubmit(c *RequestContext) ResponseData {
 	password := c.Req.Form.Get("password")
 	destination := strings.TrimSpace(c.Req.Form.Get("destination"))
 
-	logEvent := c.Logger.Info().
+	logEvent = logEvent.
 		Str("username", username).
-		Str("email", emailAddress).
-		Str("ip", c.Req.RemoteAddr).
-		Str("Referer", c.Req.Referer()).
-		Str("X-Forwarded-For", c.Req.Header.Get("X-Forwarded-For"))
+		Str("email", emailAddress)
 
 	if !UsernameRegex.Match([]byte(username)) {
 		logEvent.Msg("registration attempt with invalid username")
@@ -229,13 +239,13 @@ func RegisterNewUserSubmit(c *RequestContext) ResponseData {
 		b := c.Perf.StartBlock("SQL", "Check blacklist")
 		defer b.End()
 
-		blacklisted, err := isBlacklisted(c, c.Conn, username, emailAddress)
+		blacklisted, reason, err := isBlacklisted(c, c.Conn, username, emailAddress, displayName)
 		if err != nil {
 			return c.ErrorResponse(http.StatusInternalServerError, oops.New(err, "failed to check email blacklist"))
 		}
 		if blacklisted {
 			// NOTE(asaf): Silent rejection so we don't allow attackers to harvest emails.
-			logEvent.Msg("blacklisted registration attempt")
+			logEvent.Str("Reason", reason).Msg("blacklisted registration attempt")
 			return c.Redirect(hmnurl.BuildRegistrationSuccess(), http.StatusSeeOther)
 		}
 
@@ -296,7 +306,6 @@ func RegisterNewUserSubmit(c *RequestContext) ResponseData {
 
 		err := email.SendExistingAccountEmail(
 			existingUser.Email,
-			existingUser.BestName(),
 			existingUser.Username,
 			destination,
 			c.Perf,
@@ -358,13 +367,10 @@ func RegisterNewUserSubmit(c *RequestContext) ResponseData {
 		b.End()
 	}
 
-	mailName := displayName
-	if mailName == "" {
-		mailName = username
-	}
+	// NOTE(asaf): Only use the username in emails. The display name allows for a lot of free text which may be
+	//             used by bad actors to send ad spam.
 	err = email.SendRegistrationEmail(
 		emailAddress,
-		mailName,
 		username,
 		ott,
 		destination,
@@ -659,7 +665,6 @@ func RequestPasswordResetSubmit(c *RequestContext) ResponseData {
 
 			err = email.SendPasswordReset(
 				user.Email,
-				user.BestName(),
 				user.Username,
 				resetToken.Content,
 				resetToken.Expires,
@@ -952,9 +957,25 @@ func validateUsernameAndToken(c *RequestContext, username string, token string, 
 	return result
 }
 
-func isBlacklisted(ctx context.Context, conn db.ConnOrTx, username, email string) (bool, error) {
+var badMailRegexs = []*regexp.Regexp{
+	regexp.MustCompile(`\+\d+@`),
+}
+
+var looseUrlRegex = regexp.MustCompile(`[-a-zA-Z0-9@:%._\+~#=]{3,}\.[a-z]{2,}`)
+
+func isBlacklisted(ctx context.Context, conn db.ConnOrTx, username, email, displayName string) (bool, string, error) {
 	if strings.Count(email, ".") > 5 {
-		return true, nil
+		return true, "Blacklisted email pattern", nil
+	}
+
+	for _, r := range badMailRegexs {
+		if r.MatchString(email) {
+			return true, "Blacklisted email pattern", nil
+		}
+	}
+
+	if looseUrlRegex.MatchString(displayName) {
+		return true, "Has url in display name", nil
 	}
 
 	count, err := db.QueryOneScalar[int](ctx, conn,
@@ -968,12 +989,63 @@ func isBlacklisted(ctx context.Context, conn db.ConnOrTx, username, email string
 	)
 
 	if err != nil {
-		return false, oops.New(err, "Failed to query db blacklist")
+		return false, "", oops.New(err, "Failed to query db blacklist")
 	}
 
 	if count > 0 {
-		return true, nil
+		return true, "Email appears in blacklist in db", nil
 	}
 
-	return false, nil
+	return false, "", nil
+}
+
+const authRateLimitHits = 10
+const authRateLimitWindowDuration = time.Hour
+const authRateLimitCleanupDuration = time.Hour * 6
+
+type RegistrationRateLimiterData struct {
+	timestamps  [authRateLimitHits]time.Time
+	oldestIndex int
+	newestIndex int
+}
+
+type RegistrationRateLimiter struct {
+	Mutex       sync.Mutex
+	IPs         map[netip.Addr]RegistrationRateLimiterData
+	LastCleanup time.Time
+}
+
+var authRateLimiter RegistrationRateLimiter
+
+func doAuthRateLimit(ip netip.Addr, now time.Time) bool {
+	limitExceeded := false
+
+	authRateLimiter.Mutex.Lock()
+	defer authRateLimiter.Mutex.Unlock()
+
+	if authRateLimiter.IPs == nil {
+		authRateLimiter.IPs = make(map[netip.Addr]RegistrationRateLimiterData)
+	}
+	data := authRateLimiter.IPs[ip]
+
+	oldest := data.timestamps[data.oldestIndex]
+	data.timestamps[data.oldestIndex] = now
+	data.newestIndex = data.oldestIndex
+	data.oldestIndex = (data.oldestIndex + 1) % cap(data.timestamps)
+
+	if now.Sub(oldest) < authRateLimitWindowDuration {
+		limitExceeded = true
+	}
+
+	authRateLimiter.IPs[ip] = data
+
+	if now.Sub(authRateLimiter.LastCleanup) > authRateLimitCleanupDuration {
+		for ip, data := range authRateLimiter.IPs {
+			if now.Sub(data.timestamps[data.newestIndex]) > authRateLimitWindowDuration {
+				delete(authRateLimiter.IPs, ip)
+			}
+		}
+	}
+
+	return limitExceeded
 }

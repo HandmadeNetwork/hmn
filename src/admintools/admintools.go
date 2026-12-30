@@ -279,7 +279,7 @@ func init() {
 	adminCommand.AddCommand(userStatusCommand)
 
 	sendTestMailCommand := &cobra.Command{
-		Use:   "sendtestmail [type] [toAddress] [toName]",
+		Use:   "sendtestmail [type] [toAddress]",
 		Short: "Sends a test mail",
 		Run: func(cmd *cobra.Command, args []string) {
 			templates.Init()
@@ -291,17 +291,16 @@ func init() {
 
 			emailType := args[0]
 			toAddress := args[1]
-			toName := args[2]
 
 			p := perf.MakeNewRequestPerf("admintools", "email test", emailType)
 			var err error
 			switch emailType {
 			case "registration":
-				err = email.SendRegistrationEmail(toAddress, toName, "test_user", "test_token", "", p)
+				err = email.SendRegistrationEmail(toAddress, "test_user", "test_token", "", p)
 			case "passwordreset":
-				err = email.SendPasswordReset(toAddress, toName, "test_user", "test_token", time.Now().Add(time.Hour*24), p)
+				err = email.SendPasswordReset(toAddress, "test_user", "test_token", time.Now().Add(time.Hour*24), p)
 			case "ticketpurchased":
-				err = email.SendExpoTicketPurchaseEmail(toAddress, toName, &models.Ticket{
+				err = email.SendExpoTicketPurchaseEmail(toAddress, "test_user", &models.Ticket{
 					ID:         uuid.New(),
 					EventSlug:  hmndata.HMNExpo2026.Slug,
 					OwnerName:  "Test User",

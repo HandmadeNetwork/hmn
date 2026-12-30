@@ -1,7 +1,9 @@
 package website
 
 import (
+	"net/netip"
 	"testing"
+	"time"
 
 	"git.handmade.network/hmn/hmn/src/config"
 	"git.handmade.network/hmn/hmn/src/hmnurl"
@@ -43,4 +45,26 @@ func TestSafeLoginRedirectUrl(t *testing.T) {
 	// generate full URLs anyhow.
 	assert.Equal(t, homepage, hmnurl.SafeRedirectUrl("/foo/bar"))
 	assert.Equal(t, homepage, hmnurl.SafeRedirectUrl("handmade.test/foo/bar"))
+}
+
+func TestRateLimiting(t *testing.T) {
+	ip := netip.MustParseAddr("24.24.24.24")
+	now := time.Now()
+
+	for i := 0; i < authRateLimitHits; i++ {
+		assert.Equal(t, doAuthRateLimit(ip, now), false)
+	}
+	assert.Equal(t, doAuthRateLimit(ip, now), true)
+
+	newNow := now.Add(authRateLimitWindowDuration + time.Minute*5)
+	for i := 0; i < authRateLimitHits; i++ {
+		assert.Equal(t, doAuthRateLimit(ip, newNow), false)
+	}
+	assert.Equal(t, doAuthRateLimit(ip, newNow), true)
+
+	cleanupNow := now.Add(authRateLimitCleanupDuration + time.Minute*5)
+	newIP := netip.MustParseAddr("42.42.42.42")
+	doAuthRateLimit(newIP, cleanupNow)
+	_, exists := authRateLimiter.IPs[ip]
+	assert.Equal(t, exists, false)
 }

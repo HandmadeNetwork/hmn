@@ -19,18 +19,16 @@ import (
 	"git.handmade.network/hmn/hmn/src/templates"
 )
 
-// TODO(asaf): Adjust this once we test on the server
 const ExpectedEmailSendDuration = time.Millisecond * 1500
 
 type RegistrationEmailData struct {
-	Name                    string
+	Username                string
 	HomepageUrl             string
 	CompleteRegistrationUrl string
 }
 
 func SendRegistrationEmail(
 	toAddress string,
-	toName string,
 	username string,
 	completionToken string,
 	destination string,
@@ -41,7 +39,7 @@ func SendRegistrationEmail(
 	b1 := perf.StartBlock("EMAIL", "Rendering template")
 	defer b1.End()
 	contents, err := renderTemplate("email_registration.html", RegistrationEmailData{
-		Name:                    toName,
+		Username:                username,
 		HomepageUrl:             hmnurl.BuildHomepage(),
 		CompleteRegistrationUrl: hmnurl.BuildEmailConfirmation(username, completionToken, destination),
 	})
@@ -52,7 +50,7 @@ func SendRegistrationEmail(
 
 	b2 := perf.StartBlock("EMAIL", "Sending email")
 	defer b2.End()
-	err = sendMail(toAddress, toName, "[Handmade Network] Registration confirmation", contents)
+	err = sendMail(toAddress, username, "[Handmade Network] Registration confirmation", contents)
 	if err != nil {
 		return oops.New(err, "Failed to send email")
 	}
@@ -62,7 +60,6 @@ func SendRegistrationEmail(
 }
 
 type ExistingAccountEmailData struct {
-	Name        string
 	Username    string
 	HomepageUrl string
 	LoginUrl    string
@@ -70,7 +67,6 @@ type ExistingAccountEmailData struct {
 
 func SendExistingAccountEmail(
 	toAddress string,
-	toName string,
 	username string,
 	destination string,
 	perf *perf.RequestPerf,
@@ -80,7 +76,6 @@ func SendExistingAccountEmail(
 	b1 := perf.StartBlock("EMAIL", "Rendering template")
 	defer b1.End()
 	contents, err := renderTemplate("email_account_existing.html", ExistingAccountEmailData{
-		Name:        toName,
 		Username:    username,
 		HomepageUrl: hmnurl.BuildHomepage(),
 		LoginUrl:    hmnurl.BuildLoginPage(destination, ""),
@@ -92,7 +87,7 @@ func SendExistingAccountEmail(
 
 	b2 := perf.StartBlock("EMAIL", "Sending email")
 	defer b2.End()
-	err = sendMail(toAddress, toName, "[Handmade Network] You already have an account!", contents)
+	err = sendMail(toAddress, username, "[Handmade Network] You already have an account!", contents)
 	if err != nil {
 		return oops.New(err, "Failed to send email")
 	}
@@ -102,18 +97,24 @@ func SendExistingAccountEmail(
 }
 
 type PasswordResetEmailData struct {
-	Name               string
+	Username           string
 	DoPasswordResetUrl string
 	Expiration         time.Time
 }
 
-func SendPasswordReset(toAddress string, toName string, username string, resetToken string, expiration time.Time, perf *perf.RequestPerf) error {
+func SendPasswordReset(
+	toAddress string,
+	username string,
+	resetToken string,
+	expiration time.Time,
+	perf *perf.RequestPerf,
+) error {
 	defer perf.StartBlock("EMAIL", "Password reset email").End()
 
 	b1 := perf.StartBlock("EMAIL", "Rendering template")
 	defer b1.End()
 	contents, err := renderTemplate("email_password_reset.html", PasswordResetEmailData{
-		Name:               toName,
+		Username:           username,
 		DoPasswordResetUrl: hmnurl.BuildDoPasswordReset(username, resetToken),
 		Expiration:         expiration,
 	})
@@ -124,7 +125,7 @@ func SendPasswordReset(toAddress string, toName string, username string, resetTo
 
 	b2 := perf.StartBlock("EMAIL", "Sending email")
 	defer b2.End()
-	err = sendMail(toAddress, toName, "[Handmade Network] Your password reset request", contents)
+	err = sendMail(toAddress, username, "[Handmade Network] Your password reset request", contents)
 	if err != nil {
 		return oops.New(err, "Failed to send email")
 	}

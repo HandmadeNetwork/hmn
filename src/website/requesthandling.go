@@ -259,50 +259,38 @@ func (c *RequestContext) CurrentUserCanEditCurrentProject() bool {
 	return CanEditProject(c.CurrentUser, c.CurrentProjectExtras.Owners)
 }
 
-// NOTE(asaf): Assumes port is present (it should be for RemoteAddr according to the docs)
-var ipRegex = regexp.MustCompile(`^(\[(?P<addrv6>[^\]]+)\]:\d+)|((?P<addrv4>[^:]+):\d+)$`)
-
-func (c *RequestContext) GetIP() *netip.Prefix {
-	ipString := ""
-
-	if ipString == "" {
-		cf, hasCf := c.Req.Header["Cf-Connecting-Ip"]
-		if hasCf {
-			ipString = cf[0]
-		}
-	}
-
-	if ipString == "" {
-		forwarded, hasForwarded := c.Req.Header["X-Forwarded-For"]
-		if hasForwarded {
-			ipString = forwarded[0]
-		}
-	}
-
-	if ipString == "" {
-		ipString = c.Req.RemoteAddr
-		if ipString != "" {
-			matches := ipRegex.FindStringSubmatch(ipString)
-			if matches != nil {
-				v4 := matches[ipRegex.SubexpIndex("addrv4")]
-				v6 := matches[ipRegex.SubexpIndex("addrv6")]
-				if v4 != "" {
-					ipString = v4
-				} else {
-					ipString = v6
-				}
-			}
-		}
-	}
-
-	if ipString != "" {
-		res, err := netip.ParsePrefix(fmt.Sprintf("%s/32", ipString))
+func (c *RequestContext) GetIP() netip.Addr {
+	cf, hasCf := c.Req.Header["Cf-Connecting-Ip"]
+	if hasCf {
+		ip, err := netip.ParseAddr(cf[0])
 		if err == nil {
-			return &res
+			return ip
 		}
 	}
 
-	return nil
+	forwarded, hasForwarded := c.Req.Header["X-Forwarded-For"]
+	if hasForwarded {
+		ipString := forwarded[0]
+		ipString = strings.TrimSpace(strings.Split(ipString, ",")[0])
+		ip, err := netip.ParseAddr(ipString)
+		if err == nil {
+			return ip
+		}
+	}
+
+	ipString := c.Req.RemoteAddr
+	if ipString != "" {
+		addrPort, err := netip.ParseAddrPort(ipString)
+		if err == nil {
+			return addrPort.Addr()
+		}
+		addr, err := netip.ParseAddr(ipString)
+		if err == nil {
+			return addr
+		}
+	}
+
+	return netip.Addr{}
 }
 
 func (c *RequestContext) GetFormValues() (url.Values, error) {
